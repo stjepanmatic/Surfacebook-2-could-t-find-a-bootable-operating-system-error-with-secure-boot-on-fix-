@@ -1,0 +1,317 @@
+Bootloader problem with Secure boot on and the error: "Couldn't find a bootable operating system. Check the Boot configuration to try "to fix this".
+
+Cause: The boot manager on S: had the 2023 certificate, but the firmware's Secure Boot database (DB) lost it when Secure Boot was switched from "Microsoft only" to "None". This is normal for some devices and happens every time you toggle it.
+
+The fix:
+
+You need:
+
+a) Installation media from windows ISO download that still has the CA of 2011.
+b) Being careful not to miss a single command.
+c) You acknowledge that the certificates will be written to the UEFI firmware
+   semi-automatically.
+
+**Firmware updates are dangerous (in this case there should be no dangers, but you never
+know).
+
+Usually the adding a CA to the UEFI does not flash the bios and is harmless, but it may cause boot problems, so do this under your own will and nobody takes responsibility if your device can't boot, gets firmware bricked or endless looping.
+
+d): BitLocker must be off. Windows sometimes enables it automatically after you sign in to a
+    Microsoft account.
+
+e) Don't touch DBX or revocation settings, and don't flash firmware as part of this. This
+   guide is here to avoid that
+
+To turn it off: Control panel, System and Security, Bitlocker, Disable bitlocker. The process started... fully decryption finished → Decryption starts. Wait until Windows confirms it is fully finished, otherwise do not start.
+
+"Below after the step 13 are guidelines" on how to recover if something goes bad. So read that as well if you run into errors. Again note if the firmware is bricked (which should not) → (which should not happen) the only recovery is to use a hardware UEFI chip flash device that is expensive and is hard to use with steps requiring to open up your laptop and to solder out the chip etc. ( if it is available for your UEFI in the first place).
+
+0.
+
+Some devices cannot use this fix. Run this command in a terminal as administrator to check:
+
+Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-TPM-WMI'; Id=1037,1042} -MaxEvents 3 -ErrorAction SilentlyContinue | fl TimeCreated, Message
+
+
+If it returned nothing, continue. If it returned an event, stop here. Event 1037 means Production PCA 2011 was revoked, and event 1042 means older boot manager versions were revoked.
+
+The fix depends on the firmware trusting Production PCA 2011. Microsoft's events page describes an update that adds that certificate to the DBX, after which boot applications signed with it, including recovery media, are no longer trusted. On such device, the 2011-signed file from step 4 won't start with Secure Boot on.
+
+So if this returned nothing back, it means we are good to go.
+If it returned an event, stop here. Don't continue with this guide. (Error code=Event that failed)
+
+1.
+
+Prepare the working 2011-signed boot manager. With the Windows install USB plugged in as D:,
+
+In windows with secure boot off, create a folder called bootd on the c:\
+
+Here D:\ is the USB (the large partition) and C:\ is where you copy it.
+
+Create a folder named bootd on C:
+
+Copy the file from:
+
+D:\efi\boot called bootx64.efi and paste it in c:\bootd
+
+In terminal type:
+
+Get-AuthenticodeSignature C:\bootd\bootx64.efi | % { $_.SignerCertificate | fl Issuer }
+
+The issuer should be Windows Production PCA 2011.
+
+If you have different boot media, then you could have some other.
+
+Usually there are 2011 and 2023 ones. I used a 2011-signed file because the DB still trusted PCA 2011.
+
+Make sure the DB contains that CA.
+
+The DB check is:
+
+[System.Text.Encoding]::ASCII.GetString((Get-SecureBootUEFI db).Bytes) -match 'Production PCA 2011'.
+
+
+This check may fail with an error because the UEFI hides its keys. If it shows True, the firmware trusts the 2011 certificate, which this fix needs. If it shows False, stop here.
+
+2.
+
+Turn off your PC, then boot the installation media with Secure Boot disabled.
+
+Make a complete backup of S:\EFI.  Windows keeps the BCD file locked while it runs, so this is the only way.
+After the USB booted and you reached the select language screen press: Shift+F10
+Type in the command prompt: diskpart
+
+Then when it loads type: list disk ,
+Type: select disk 0 -- which should be the SSD and not the USB one from the installation media so check and select the corresponding one,
+Then type: list volume ,
+Type: select volume 1 (the ~100 MB FAT32 volume  -- The size and number 1 may vary, but it should say system and fat32 format), so choose the corresponding one.
+Then type: assign letter=S,
+
+Find the drive letter of your Windows installation in the list volume output (it may not be C:) and remember it.
+
+type: exit ,
+
+then type in: robocopy S:\EFI C:\EFI_backup /E   -- where C: is that drive. The summary must show Failed: 0.
+
+3.
+
+(OPTIONAL STEP) Make a copy of the BCD. Close the installer, start Windows with Secure Boot off, and open a terminal as administrator. The recovery method used in this guide is in the last section.
+
+Type: bcdedit /export C:\BCD_before_bootmgr
+
+You can check how to recover with this file online.
+
+I am using another form of recovery and it is down there in the last section, below last task.
+
+4.
+
+Shut down your machine from the Start menu.
+Both commands should complete without errors. (In steps 2 and 3)
+
+Check that C: is the drive where Windows is installed and that S: is the System FAT32 volume.
+Boot into installation media again with secure boot off and press: Shift+F10.
+
+Then when it loads type: list disk ,
+Type: select disk 0 -- which should be the SSD and not the USB one from the installation media so check and select the corresponding one,
+Then type: list volume ,
+Type: select volume 1 (the ~100 MB FAT32 volume  -- The size and number 1 may vary, but it should say system and fat32 format), so choose the corresponding one.
+Then type: assign letter=S,
+Type: exit
+
+Then:
+
+Type this: copy /Y C:\bootd\bootx64.efi S:\EFI\Microsoft\Boot\bootmgfw.efi ,
+Then this: copy /Y C:\bootd\bootx64.efi S:\EFI\Boot\bootx64.efi ,
+
+Both commands should provide no error. Check if your C: is where the windows is installed and if you have enabled S: to the: (System fat32 volume)
+
+5.
+
+Close the command prompt and remove the USB drive. Close the installer with the X button and confirm the restart.
+
+6.
+
+Enter the UEFI before Windows starts. If Windows starts first, shut down and try again. Set Secure Boot to Microsoft only and make sure Windows Boot Manager is first in the boot order.
+Enable secure boot for microsoft only and make sure that Windows bootloader is on the first place.
+
+7.
+
+Once you are inside of windows open up terminal as administrator.
+
+**NOTE If you bunch copy then the Terminal will execute every command, but the last one, so when you hit enter wait for the previous commands to finish and hit enter again for the last command to complete.
+
+Bunch-copy these and just paste into terminal, hit enter and confirm on pop up about multiple lines:
+
+Confirm-SecureBootUEFI
+[System.Text.Encoding]::ASCII.GetString((Get-SecureBootUEFI db).Bytes) -match 'Windows UEFI CA 2023'
+[System.Text.Encoding]::ASCII.GetString((Get-SecureBootUEFI KEK).Bytes) -match 'KEK 2K CA 2023'
+Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing | fl UEFICA2023Status,WindowsUEFICA2023Capable
+
+
+The first line should show: True, and the DB and KEK checks show False. That confirms the missing certificates.
+
+8. 
+
+**NOTE -- This step tells Windows to write the new certificates into the firmware. The value 0x5944 is Microsoft's value for a full run: it adds the 2023 certificates to the DB, updates the KEK, and prepares the new boot manager.
+
+Before you run it, check Microsoft's page KB5068202 to see that your Windows version is listed, or ask an AI to search it for you. Don't expect my numbers. If your DB trusts the third-party Microsoft UEFI CA 2011, you should also see events 1044 and 1045 later.
+
+
+**Important: after step 8 finishes, wait a minute, then continue with step 9.
+
+**NOTE If you bunch copy then the Terminal will execute every command, but the last one, so when you hit enter wait for the previous commands to finish and hit enter again for the last command to complete.
+
+
+Bunch-copy these commands into the terminal, hit enter and confirm on the pop up about the multiple lines:
+
+Enable-ScheduledTask -TaskPath '\Microsoft\Windows\PI\' -TaskName 'Secure-Boot-Update'
+reg add HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot /v AvailableUpdates /t REG_DWORD /d 0x5944 /f
+Start-ScheduledTask -TaskPath '\Microsoft\Windows\PI\' -TaskName 'Secure-Boot-Update'
+
+
+9.
+
+*After the minute is over do this:
+
+**NOTE If you bunch copy then the Terminal will execute every command, but the last one, so when you hit enter wait for the previous commands to finish and hit enter again for the last command to complete.
+
+Bunch-copy these commands into the terminal, hit enter and confirm on the pop up about the multiple lines:
+
+Disable-ScheduledTask -TaskPath '\Microsoft\Windows\PI\' -TaskName 'Secure-Boot-Update'
+(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot).AvailableUpdates
+Get-WinEvent -FilterHashtable @{LogName='System'; Id=1036,1043,1800} -MaxEvents 5 | fl TimeCreated,Id,Message
+
+There should be: 16640 (0x4100), event 1036 (DB applied), 1043 (KEK applied) and 1800 (reboot required for the boot manager).
+
+UEFICA2023Error. At this stage a non-zero value is normal. On my PC it was 2147942750 with event 1800, which is the "reboot required" code.
+
+
+10.
+
+Restart and do not go to UEFI or turn the Secure Boot off, boot into windows and verify:
+
+Bunch-copy these and don't forget the double enter in terminal:
+
+Confirm-SecureBootUEFI
+[System.Text.Encoding]::ASCII.GetString((Get-SecureBootUEFI db).Bytes) -match 'Windows UEFI CA 2023'
+[System.Text.Encoding]::ASCII.GetString((Get-SecureBootUEFI KEK).Bytes) -match 'KEK 2K CA 2023'
+(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot).AvailableUpdates
+
+The Secure boot must be true, both CA must match and the last line must show 16640.
+If either certificate check says False, stop. Don't run the task.
+This could means that you could of done something wrong in the steps above or the UEFI won't accept the new certificates. 
+
+Then type: Enable-ScheduledTask -TaskPath '\Microsoft\Windows\PI\' -TaskName 'Secure-Boot-Update'
+
+
+Then: Start-ScheduledTask -TaskPath '\Microsoft\Windows\PI\' -TaskName 'Secure-Boot-Update'
+
+11.
+
+Again wait 1 minute and:
+
+
+Bunch-copy these commands into the terminal, hit enter and confirm on the pop up about the multiple lines:
+
+(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot).AvailableUpdates
+Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing | Select UEFICA2023Status,UEFICA2023Error
+Get-WinEvent -FilterHashtable @{LogName='System'; Id=1797,1799} -MaxEvents 5 | fl TimeCreated,Id,Message
+
+There should be: 16384 (0x4000), status Updated, event 1799 and no 1797.
+
+
+**IMPORTANT!!! The expected end state. Mine was 0x4000, Updated, and event 1799. If you see error 1795, 1796, 1802 or 1803, the firmware or OEM is blocking the update. Do not repeat steps 8-11 as it can cause problems in this scenario.
+
+What can be done from here:
+
+The device keeps working with the old certificates, and keeping a boot manager signed under the old chain is a valid state. The cost is that future Windows boot files and revocation lists signed only with the new certificates won't be accepted. Windows updates may also write the new boot manager over yours, as happened here.
+Best option: an OEM firmware update (cautions with firmware updates, it may lead to bricking the device). The OEM holds the key that approves the KEK, and Microsoft publishes OEM pages for Secure Boot. That's the supported fix.
+
+Fallbacks: Secure Boot off (loses the protection, and some software requires it), or your own platform key (full manual key management, and Microsoft's servicing stops working). And remember there is no fallback from bricked device.
+
+
+
+If that is not the case:
+
+
+--This where an AI comes handy and he can check stuff for you, so basically either search yourself at the:
+
+Microsoft's two pages: 
+
+The registry-key article (KB5068202) and the events page (KB5016061).
+
+Read the "Applies to" list and the change log at the top of each.
+
+The registry-key article (KB5068202) lists the values and supported Windows versions, and the events page (KB5016061) lists the event IDs.
+
+The registry article's own change log shows the expected intermediate value was edited in November 2025, so these numbers have moved between builds. Do not compare against my values (0x4100 and 0x4000) either, because they differ between builds.
+Record the actual AvailableUpdates value, the Servicing values and the events after each step on your machine, and judge by the events.
+
+Events 1044 and 1045. Microsoft's page says 1044 is logged when the Microsoft Option ROM CA 2023 certificate is added to the DB, and 1045 when the Microsoft UEFI CA 2023 certificate (the third-party one) is added. The page lists the update types as Windows UEFI CA 2023 (DB), Option ROM CA 2023 (DB), 3P UEFI CA 2023 (DB) and KEK 2023, so a device that trusts the third-party 2011 certificates should show extra DB steps.
+
+Or just ask Ai to help you with search for this and to explain it.
+
+Anyhow, don't expect my result to be yours.
+
+
+12.
+
+Bunch-copy these commands into the terminal, hit enter and confirm on the pop up about the multiple lines:
+
+
+mountvol S: /S
+Get-FileHash S:\EFI\Microsoft\Boot\bootmgfw.efi, S:\EFI\Boot\bootx64.efi
+(Get-AuthenticodeSignature S:\EFI\Microsoft\Boot\bootmgfw.efi).SignerCertificate.Issuer
+mountvol S: /D
+
+Both hashes should be the same, and the issuer should not be Production PCA 2011.
+
+13.
+
+Restart again, don't touch UEFI and boot windows with Secure boot on.
+
+After the restart do this:
+
+Bunch-copy these commands into the terminal, hit enter and confirm on the pop up about the multiple lines:
+
+Confirm-SecureBootUEFI
+[System.Text.Encoding]::ASCII.GetString((Get-SecureBootUEFI db).Bytes) -match 'Windows UEFI CA 2023'
+(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing).WindowsUEFICA2023Capable
+
+You should see True, True and 2. Leave the Secure-Boot-Update task enabled. That's it.
+
+
+-----------------------RECOVERY----------------------------
+If the system does not boot after the copy /Y step 
+In Surface UEFI, set Secure Boot to None and boot Installation media with USB.
+Restore the working file:
+
+Once on the language selection screen press: Shift+F10 ,
+Type in the command prompt: diskpart
+
+Then when it loads type: list disk ,
+Type: select disk 0 -- which should be the SSD and not the USB one from the installation media so check and select the corresponding one,
+Then type: list volume ,
+Type: select volume 1 (the ~100 MB FAT32 volume  -- The size and number 1 may vary, but it should say system and fat32 format), so choose the corresponding one.
+Then type: assign letter=S,
+
+Find your windows installed drive up where you ran the: list volume (it may not be C:) and remember the letter,
+type: exit ,
+
+robocopy C:\EFI_backup S:\EFI /E /R:0 /W:0
+
+After this restore, the bootloader is back to its original state. 
+You might of not followed some steps and that is why it didn't work.
+
+Worth of notice: UEFI menu names differ. On other OEMs, never choose "Clear keys"; look for "Install default keys".
+
+If the boot fails on step 13:
+
+boot the installation USB with Secure Boot set to None, find your drives as above and assign S: to system file with fat32 format,
+
+then type: copy /Y C:\bootd\bootx64.efi S:\EFI\Microsoft\Boot\bootmgfw.efi
+After that type: copy /Y C:\bootd\bootx64.efi S:\EFI\Boot\bootx64.efi.
+Setting Secure Boot to None clears the new certificates again, so after Windows boots, repeat the guide from step 6.
+
+You can always try again.
+
